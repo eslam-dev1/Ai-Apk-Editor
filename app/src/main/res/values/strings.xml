@@ -1,0 +1,36 @@
+<resources>
+    <string name="app_name">AI APK Editor</string>
+    <string name="home_subtitle">On-device APK decompiler, manifest &amp; resource patcher, and apksig signer.</string>
+    <string name="pick_apk_button">Pick APK File</string>
+    <string name="pick_another_apk_button">Pick Another APK</string>
+    <string name="continue_to_workspace">Continue</string>
+    <string name="loading_apk_message">Copying &amp; inspecting APK package…</string>
+    <string name="error_title">Unable to Load APK</string>
+    <string name="dismiss_label">Dismiss</string>
+    <string name="label_package">Package</string>
+    <string name="label_version">Version</string>
+    <string name="label_version_code">Version Code</string>
+    <string name="label_size">Size</string>
+    <string name="label_entries">Archive Entries</string>
+    <string name="label_cached_path">Cached Path</string>
+    <string name="empty_state_hint">Select any .apk file from your device storage using the button above. No root access required.</string>
+    <string name="decompile_button">Decompile</string>
+    <string name="re_decompile_button">Re-Decompile</string>
+    <string name="decompile_card_title">APKEditor-ng Decompiler</string>
+    <string name="decompile_card_subtitle">Decode binary XML, AndroidManifest.xml &amp; resources.arsc into internal workspace.</string>
+    <string name="view_stack_trace_logs">View Stack Trace in Logs</string>
+    <string name="cancel_operation">Cancel</string>
+    <string name="logs_screen_title">Operation Logs</string>
+    <string name="copy_logs">Copy Logs</string>
+    <string name="logs_copied_toast">Logs copied to clipboard</string>
+    <string name="clear_logs">Clear</string>
+    <string name="auto_scroll_label">Auto-scroll</string>
+    <string name="file_logging_label">Save to file</string>
+    <string name="theme_toggle_cd">Switch color theme</string>
+    <string name="open_logs_cd">Open operation logs</string>
+    <string name="crash_screen_title">Something Went Wrong</string>
+    <string name="crash_screen_subtitle">An unexpected error occurred while processing the APK. You can inspect or copy the technical stack trace below.</string>
+    <string name="crash_restart_button">Recover &amp; Continue</string>
+    <string name="crash_show_trace">Show Stack Trace</string>
+    <string name="crash_hide_trace">Hide Stack Trace</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "AI APK Editor",
+  "description": "Advanced on-device APK decompiler, editor, sign and AI assistant tool.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
