@@ -27,9 +27,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
@@ -38,7 +41,9 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -49,10 +54,11 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -60,9 +66,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,6 +81,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -101,8 +112,14 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.aiapkeditor.engine.mods.ModApplicability
+import com.example.aiapkeditor.engine.mods.ModificationInput
+import com.example.data.ai.CodingModelCatalog
+import com.example.data.ai.CodingModelOption
+import com.example.data.ai.LocalModelInfo
 import com.example.data.model.LogItem
 import com.example.data.model.LogLevel
+import com.example.data.repository.AiProvider
 import com.example.domain.model.DecodedFileNode
 import com.example.ui.components.BuildSuccessDialog
 import com.example.ui.components.EditBottomSheet
@@ -126,6 +143,10 @@ fun WorkspaceScreen(
     val quickEdit by viewModel.quickEditConfig.collectAsStateWithLifecycle()
     val aiResponse by viewModel.aiResponse.collectAsStateWithLifecycle()
     val isAiLoading by viewModel.isAiLoading.collectAsStateWithLifecycle()
+    val selectedAiProvider by viewModel.selectedAiProvider.collectAsStateWithLifecycle()
+    val selectedCodingModel by viewModel.selectedCodingModel.collectAsStateWithLifecycle()
+    val localModelInfo by viewModel.localModelInfo.collectAsStateWithLifecycle()
+    val isImportingModel by viewModel.isImportingModel.collectAsStateWithLifecycle()
     val decompileState by viewModel.decompileState.collectAsStateWithLifecycle()
     val buildState by viewModel.buildState.collectAsStateWithLifecycle()
     val expandedFolders by viewModel.expandedFolders.collectAsStateWithLifecycle()
@@ -136,11 +157,24 @@ fun WorkspaceScreen(
     val isEditInProgress by viewModel.isEditInProgress.collectAsStateWithLifecycle()
     val editFeedback by viewModel.editFeedbackMessage.collectAsStateWithLifecycle()
     val stringEntries by viewModel.stringEntries.collectAsStateWithLifecycle()
+    val availableMods by viewModel.availableMods.collectAsStateWithLifecycle()
+    val declaredPermissions by viewModel.declaredPermissions.collectAsStateWithLifecycle()
+    val isDebuggableEnabled by viewModel.isDebuggableEnabled.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
     var aiPrompt by remember { mutableStateOf("") }
     var showEditSheet by remember { mutableStateOf(false) }
     var sheetInitialRemovePath by remember { mutableStateOf("") }
+    var packageNameInput by remember(apkInfo?.packageName) {
+        mutableStateOf(apkInfo?.packageName.orEmpty())
+    }
+    var minSdkInput by remember(apkInfo?.minSdkVersion) {
+        mutableStateOf(apkInfo?.minSdkVersion?.toString().orEmpty())
+    }
+    var targetSdkInput by remember(apkInfo?.targetSdkVersion) {
+        mutableStateOf(apkInfo?.targetSdkVersion?.toString().orEmpty())
+    }
+    var permissionToRemoveInput by remember { mutableStateOf("") }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -554,72 +588,229 @@ fun WorkspaceScreen(
                                     Text("Undo All Edits (Restore Backup)")
                                 }
                             }
+
+                            HorizontalDivider()
+
+                            Text(
+                                text = "Stateless APK Mod Engine",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+
+                            OutlinedTextField(
+                                value = packageNameInput,
+                                onValueChange = { packageNameInput = it },
+                                label = { Text("Package Name (for Clone / Rename)") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("rename_package_input")
+                            )
+
+                            FilledTonalButton(
+                                onClick = {
+                                    viewModel.applyEngineModificationById(
+                                        modId = "change_package_name",
+                                        input = ModificationInput(textValue = packageNameInput)
+                                    )
+                                },
+                                enabled = !isEditInProgress && packageNameInput.isNotBlank(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("apply_package_rename_button")
+                            ) {
+                                Text("Rename Package ID")
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = minSdkInput,
+                                    onValueChange = { ch -> minSdkInput = ch.filter { it.isDigit() } },
+                                    label = { Text("minSdk") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("min_sdk_input")
+                                )
+                                OutlinedTextField(
+                                    value = targetSdkInput,
+                                    onValueChange = { ch -> targetSdkInput = ch.filter { it.isDigit() } },
+                                    label = { Text("targetSdk") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("target_sdk_input")
+                                )
+                            }
+
+                            FilledTonalButton(
+                                onClick = {
+                                    viewModel.applyEngineModificationById(
+                                        modId = "change_sdk",
+                                        input = ModificationInput(
+                                            intValue = minSdkInput.trim().toIntOrNull(),
+                                            textValue = targetSdkInput.trim().takeIf { it.isNotEmpty() }
+                                        )
+                                    )
+                                },
+                                enabled = !isEditInProgress &&
+                                    (minSdkInput.isNotBlank() || targetSdkInput.isNotBlank()),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("apply_sdk_levels_button")
+                            ) {
+                                Text("Update SDK Levels")
+                            }
+
+                            if (declaredPermissions.isNotEmpty()) {
+                                Text(
+                                    text = "Declared Manifest Permissions",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    declaredPermissions.forEach { perm ->
+                                        FilterChip(
+                                            selected = permissionToRemoveInput == perm,
+                                            onClick = { permissionToRemoveInput = perm },
+                                            label = {
+                                                Text(
+                                                    text = perm.substringAfterLast('.'),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            modifier = Modifier.testTag(
+                                                "declared_permission_chip_${perm.substringAfterLast('.').lowercase()}"
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = permissionToRemoveInput,
+                                onValueChange = { permissionToRemoveInput = it },
+                                label = { Text("Permission to Remove (e.g. android.permission.CAMERA)") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("remove_permission_input")
+                            )
+
+                            FilledTonalButton(
+                                onClick = {
+                                    viewModel.applyEngineModificationById(
+                                        modId = "remove_permission",
+                                        input = ModificationInput(textValue = permissionToRemoveInput)
+                                    )
+                                    permissionToRemoveInput = ""
+                                },
+                                enabled = !isEditInProgress && permissionToRemoveInput.isNotBlank(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("remove_permission_button")
+                            ) {
+                                Text("Remove Permission")
+                            }
+
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("toggle_debuggable_card"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Toggle debuggable",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Adds or removes android:debuggable on <application>.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = isDebuggableEnabled,
+                                        onCheckedChange = { enable ->
+                                            viewModel.applyEngineModificationById(
+                                                modId = "toggle_debuggable",
+                                                input = ModificationInput(boolValue = enable)
+                                            )
+                                        },
+                                        enabled = !isEditInProgress,
+                                        modifier = Modifier.testTag("toggle_debuggable_switch")
+                                    )
+                                }
+                            }
+
+                            val toggleMods = availableMods.filter { !it.mod.requiresUserInput }
+                            toggleMods.forEach { entry ->
+                                StatelessModCard(
+                                    entry = entry,
+                                    isBusy = isEditInProgress,
+                                    onApply = {
+                                        viewModel.applyEngineModification(
+                                            mod = entry.mod,
+                                            input = ModificationInput(boolValue = true)
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
                 }
 
                 2 -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp)
-                    ) {
-                        Text(
-                            text = "Gemini AI Assistant",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = aiPrompt,
-                            onValueChange = { aiPrompt = it },
-                            label = { Text("Ask AI about patching, smali, manifest...") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = {
-                                viewModel.askAi(aiPrompt)
-                                aiPrompt = ""
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !isAiLoading
-                        ) {
-                            if (isAiLoading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = Color.White
-                                )
-                            } else {
-                                Text("Ask Gemini AI")
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .padding(16.dp)
-                                    .verticalScroll(rememberScrollState())
-                            ) {
-                                Text(
-                                    text = "AI Response:",
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = aiResponse.ifEmpty { "AI suggestions will appear here..." },
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        }
+                    val modelPickerLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.OpenDocument()
+                    ) { uri: Uri? ->
+                        uri?.let { viewModel.importLocalModel(it) }
                     }
+
+                    AiAssistantTab(
+                        selectedProvider = selectedAiProvider,
+                        selectedModel = selectedCodingModel,
+                        isProviderConfigured = viewModel.isAiProviderConfigured(selectedAiProvider),
+                        localModelInfo = localModelInfo,
+                        isImportingModel = isImportingModel,
+                        aiPrompt = aiPrompt,
+                        aiResponse = aiResponse,
+                        isAiLoading = isAiLoading,
+                        onSelectProvider = { viewModel.selectAiProvider(it) },
+                        onSelectModel = { viewModel.selectCodingModel(it) },
+                        onPickLocalModel = { modelPickerLauncher.launch(arrayOf("*/*")) },
+                        onPromptChange = { aiPrompt = it },
+                        onAskAi = {
+                            viewModel.askAi(aiPrompt)
+                            aiPrompt = ""
+                        }
+                    )
                 }
 
                 3 -> {
@@ -1413,7 +1604,7 @@ private fun DecodedFileTreeRow(
                     imageVector = if (isExpanded) {
                         Icons.Rounded.KeyboardArrowDown
                     } else {
-                        Icons.Rounded.KeyboardArrowRight
+                        Icons.AutoMirrored.Rounded.KeyboardArrowRight
                     },
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1477,3 +1668,510 @@ private fun DecodedFileTreeRow(
     }
 }
 
+@Composable
+private fun AiAssistantTab(
+    selectedProvider: AiProvider,
+    selectedModel: CodingModelOption,
+    isProviderConfigured: Boolean,
+    localModelInfo: LocalModelInfo?,
+    isImportingModel: Boolean,
+    aiPrompt: String,
+    aiResponse: String,
+    isAiLoading: Boolean,
+    onSelectProvider: (AiProvider) -> Unit,
+    onSelectModel: (CodingModelOption) -> Unit,
+    onPickLocalModel: () -> Unit,
+    onPromptChange: (String) -> Unit,
+    onAskAi: () -> Unit
+) {
+    val context = LocalContext.current
+    var providerMenuExpanded by remember { mutableStateOf(false) }
+    var modelMenuExpanded by remember { mutableStateOf(false) }
+    val availableModels = remember(selectedProvider) {
+        CodingModelCatalog.modelsFor(selectedProvider)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Multi-Engine AI Assistant",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Text(
+                    text = selectedProvider.badgeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        // Provider selector DropdownMenu
+        Box(modifier = Modifier.fillMaxWidth()) {
+            OutlinedCard(
+                onClick = { providerMenuExpanded = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_provider_dropdown_button"),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = when (selectedProvider) {
+                            AiProvider.GEMINI -> Icons.Default.AutoAwesome
+                            AiProvider.OPENROUTER -> Icons.Rounded.Code
+                            AiProvider.GROQ -> Icons.Rounded.Speed
+                            AiProvider.LOCAL_MEDIAPIPE -> Icons.Rounded.Memory
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "AI Provider",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = selectedProvider.displayName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = selectedProvider.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowDropDown,
+                        contentDescription = "Choose AI provider"
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = providerMenuExpanded,
+                onDismissRequest = { providerMenuExpanded = false },
+                modifier = Modifier.fillMaxWidth(0.9f)
+            ) {
+                AiProvider.entries.forEach { provider ->
+                    val isSelected = provider == selectedProvider
+                    DropdownMenuItem(
+                        modifier = Modifier.testTag("ai_provider_option_${provider.name.lowercase()}"),
+                        leadingIcon = {
+                            Icon(
+                                imageVector = when (provider) {
+                                    AiProvider.GEMINI -> Icons.Default.AutoAwesome
+                                    AiProvider.OPENROUTER -> Icons.Rounded.Code
+                                    AiProvider.GROQ -> Icons.Rounded.Speed
+                                    AiProvider.LOCAL_MEDIAPIPE -> Icons.Rounded.Memory
+                                },
+                                contentDescription = null,
+                                tint = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        },
+                        text = {
+                            Column {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = provider.displayName,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = provider.badgeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = provider.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        trailingIcon = {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Selected provider",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        },
+                        onClick = {
+                            providerMenuExpanded = false
+                            onSelectProvider(provider)
+                        }
+                    )
+                }
+            }
+        }
+
+        // Coding model selector DropdownMenu for OpenRouter & Groq (includes Auto-Best)
+        if (selectedProvider == AiProvider.OPENROUTER || selectedProvider == AiProvider.GROQ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                OutlinedCard(
+                    onClick = { modelMenuExpanded = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("coding_model_dropdown_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Coding Model",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer
+                                ) {
+                                    Text(
+                                        text = selectedModel.badge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = selectedModel.displayName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = selectedModel.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowDropDown,
+                            contentDescription = "Choose coding model"
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = modelMenuExpanded,
+                    onDismissRequest = { modelMenuExpanded = false },
+                    modifier = Modifier.fillMaxWidth(0.9f)
+                ) {
+                    availableModels.forEach { option ->
+                        val isSelected = option.id == selectedModel.id
+                        DropdownMenuItem(
+                            modifier = Modifier.testTag(
+                                "coding_model_option_${option.id.replace("/", "_")}"
+                            ),
+                            text = {
+                                Column {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = option.displayName,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (option.isAuto) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant
+                                            }
+                                        ) {
+                                            Text(
+                                                text = option.badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = option.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            trailingIcon = {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Selected model",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            },
+                            onClick = {
+                                modelMenuExpanded = false
+                                onSelectModel(option)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (selectedProvider == AiProvider.LOCAL_MEDIAPIPE) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Memory,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = localModelInfo?.let {
+                                    "${it.fileName} (${Formatter.formatShortFileSize(context, it.sizeBytes)})"
+                                } ?: "No .task or .bin model imported",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "MediaPipe GenAI supports .task/.bin bundles. (.gguf requires native llama.cpp JNI .so)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onPickLocalModel,
+                        enabled = !isImportingModel,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("load_local_model_button")
+                    ) {
+                        if (isImportingModel) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Importing model…")
+                        } else {
+                            Text(if (localModelInfo == null) "Load Model (.task / .bin)" else "Replace Local Model")
+                        }
+                    }
+                }
+            }
+        } else if (!isProviderConfigured) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+            ) {
+                Text(
+                    text = "${selectedProvider.displayName} API key is missing. Configure " +
+                        "${if (selectedProvider == AiProvider.GROQ) "GROQ_API_KEY" else "OPENROUTER_API_KEY"} " +
+                        "in the AI Studio Secrets panel or local .env.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = aiPrompt,
+            onValueChange = onPromptChange,
+            label = { Text("Ask ${selectedProvider.displayName} about manifest, smali, or resources…") },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Button(
+            onClick = onAskAi,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ask_ai_button"),
+            enabled = !isAiLoading && aiPrompt.isNotBlank()
+        ) {
+            if (isAiLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    strokeWidth = 2.dp
+                )
+            } else {
+                Text("Ask ${selectedProvider.displayName}")
+            }
+        }
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = "AI Response (${selectedProvider.displayName} • ${selectedModel.displayName}):",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = aiResponse.ifEmpty { "AI suggestions will appear here..." },
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatelessModCard(
+    entry: ModApplicability,
+    isBusy: Boolean,
+    onApply: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("stateless_mod_card_${entry.mod.id}"),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (entry.isApplicable) {
+                MaterialTheme.colorScheme.surfaceVariant
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            }
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = entry.mod.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (entry.isApplicable) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ) {
+                        Text(
+                            text = if (entry.isApplicable) "Ready" else "N/A",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (entry.isApplicable) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = entry.mod.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            FilledTonalButton(
+                onClick = onApply,
+                enabled = entry.isApplicable && !isBusy,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("apply_mod_${entry.mod.id}")
+            ) {
+                Text("Apply")
+            }
+        }
+    }
+}

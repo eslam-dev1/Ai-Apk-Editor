@@ -106,6 +106,7 @@ dependencies {
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
+  implementation(libs.converter.gson)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   implementation("com.android.tools.build:apksig:8.2.0")
@@ -114,6 +115,7 @@ dependencies {
   implementation(libs.androidx.security.crypto)
   implementation(libs.bouncycastle.bcpkix)
   implementation(libs.androidx.core.splashscreen)
+  implementation(libs.mediapipe.tasks.genai)
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 

@@ -11,5 +11,12 @@
 -keep class com.android.tools.build.apksig.** { *; }
 -dontwarn com.android.apksig.**
 
+# Keep Retrofit / Gson chat completion models and API interfaces
+-keep class com.example.data.remote.** { *; }
+
+# Keep MediaPipe GenAI LlmInference JNI classes
+-keep class com.google.mediapipe.** { *; }
+-dontwarn com.google.mediapipe.**
+
 # Preserve stack trace line numbers for Log screen error reporting
 -keepattributes SourceFile,LineNumberTable

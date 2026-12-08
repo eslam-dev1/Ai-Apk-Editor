@@ -9,25 +9,33 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.example.data.ai.CodingModelCatalog
+import com.example.data.ai.CodingModelOption
+import com.example.data.ai.LocalModelInfo
 import com.example.data.model.ApkInfo
 import com.example.data.model.LogItem
 import com.example.data.model.LogLevel
 import com.example.data.model.QuickEditConfig
+import com.example.data.repository.AiAssistantRepository
+import com.example.data.repository.AiProvider
 import com.example.data.repository.ApkDecompileRepository
 import com.example.data.repository.ApkInfoRepository
 import com.example.data.repository.DecodedWorkspaceBackupManager
 import com.example.data.repository.LogRepository
 import com.example.domain.model.DecodedFileNode
+import com.example.aiapkeditor.engine.mods.ApkModification
+import com.example.aiapkeditor.engine.mods.ApkModificationRegistry
+import com.example.aiapkeditor.engine.mods.ModApplicability
+import com.example.aiapkeditor.engine.mods.ModificationInput
 import com.example.domain.usecase.ChangeAppNameUseCase
 import com.example.domain.usecase.ChangeVersionUseCase
 import com.example.domain.usecase.EditStringUseCase
 import com.example.domain.usecase.RemoveFileUseCase
 import com.example.domain.usecase.ReplaceIconUseCase
+import com.example.domain.usecase.RunModificationUseCase
 import com.example.domain.usecase.UndoEditsUseCase
 import com.example.worker.BuildWorker
 import com.example.worker.DecompileWorker
-import com.google.firebase.Firebase
-import com.google.firebase.ai.ai
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,7 +105,9 @@ class ApkEditorViewModel(
     private val replaceIconUseCase = ReplaceIconUseCase(application)
     private val editStringUseCase = EditStringUseCase(application)
     private val removeFileUseCase = RemoveFileUseCase(application)
+    private val runModificationUseCase = RunModificationUseCase(application)
     private val undoEditsUseCase = UndoEditsUseCase(application)
+    private val aiRepository = AiAssistantRepository(application)
 
     private val _apkInfo = MutableStateFlow<ApkInfo?>(null)
     val apkInfo: StateFlow<ApkInfo?> = _apkInfo.asStateFlow()
@@ -115,6 +125,20 @@ class ApkEditorViewModel(
 
     private val _isAiLoading = MutableStateFlow(false)
     val isAiLoading: StateFlow<Boolean> = _isAiLoading.asStateFlow()
+
+    private val _selectedAiProvider = MutableStateFlow(AiProvider.GEMINI)
+    val selectedAiProvider: StateFlow<AiProvider> = _selectedAiProvider.asStateFlow()
+
+    private val _selectedCodingModel = MutableStateFlow(
+        CodingModelCatalog.defaultOptionFor(AiProvider.GEMINI)
+    )
+    val selectedCodingModel: StateFlow<CodingModelOption> = _selectedCodingModel.asStateFlow()
+
+    private val _localModelInfo = MutableStateFlow<LocalModelInfo?>(aiRepository.getLocalModelInfo())
+    val localModelInfo: StateFlow<LocalModelInfo?> = _localModelInfo.asStateFlow()
+
+    private val _isImportingModel = MutableStateFlow(false)
+    val isImportingModel: StateFlow<Boolean> = _isImportingModel.asStateFlow()
 
     private val _decompileState = MutableStateFlow<DecompileUiState>(DecompileUiState.Idle)
     val decompileState: StateFlow<DecompileUiState> = _decompileState.asStateFlow()
@@ -146,6 +170,15 @@ class ApkEditorViewModel(
     private val _stringEntries = MutableStateFlow<List<Pair<String, String>>>(emptyList())
     val stringEntries: StateFlow<List<Pair<String, String>>> = _stringEntries.asStateFlow()
 
+    private val _availableMods = MutableStateFlow<List<ModApplicability>>(emptyList())
+    val availableMods: StateFlow<List<ModApplicability>> = _availableMods.asStateFlow()
+
+    private val _declaredPermissions = MutableStateFlow<List<String>>(emptyList())
+    val declaredPermissions: StateFlow<List<String>> = _declaredPermissions.asStateFlow()
+
+    private val _isDebuggableEnabled = MutableStateFlow(false)
+    val isDebuggableEnabled: StateFlow<Boolean> = _isDebuggableEnabled.asStateFlow()
+
     private var decompileObserveJob: Job? = null
     private var buildObserveJob: Job? = null
 
@@ -167,6 +200,8 @@ class ApkEditorViewModel(
             _isModified.value = false
             _canUndo.value = false
             _stringEntries.value = emptyList()
+            _declaredPermissions.value = emptyList()
+            _isDebuggableEnabled.value = false
             addLog("Loading cached APK from path: $apkPath", LogLevel.INFO)
             val result = infoRepository.parseApkFromPath(apkPath)
             result.fold(
@@ -264,6 +299,7 @@ class ApkEditorViewModel(
                             fileTree = tree
                         )
                         refreshStringEntries()
+                        refreshModApplicability()
                     }
 
                     WorkInfo.State.FAILED -> {
@@ -461,6 +497,49 @@ class ApkEditorViewModel(
         }
     }
 
+    fun applyEngineModification(
+        mod: ApkModification,
+        input: ModificationInput = ModificationInput()
+    ) {
+        runEditAction {
+            runModificationUseCase(mod, input).onSuccess {
+                if (mod.id == "change_package_name") {
+                    val newPkg = input.textValue?.trim().orEmpty()
+                    if (newPkg.isNotEmpty()) {
+                        _apkInfo.update { info -> info?.copy(packageName = newPkg) }
+                    }
+                } else if (mod.id == "change_app_name") {
+                    val newName = input.textValue?.trim().orEmpty()
+                    if (newName.isNotEmpty()) {
+                        _quickEditConfig.update { cfg -> cfg.copy(newAppName = newName) }
+                        _apkInfo.update { info -> info?.copy(appName = newName) }
+                    }
+                } else if (mod.id == "change_sdk") {
+                    val newMin = input.intValue
+                    val newTarget = input.textValue?.trim()?.toIntOrNull()
+                    _apkInfo.update { info ->
+                        info?.copy(
+                            minSdkVersion = newMin ?: info.minSdkVersion,
+                            targetSdkVersion = newTarget ?: info.targetSdkVersion
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun applyEngineModificationById(
+        modId: String,
+        input: ModificationInput = ModificationInput()
+    ) {
+        val mod = ApkModificationRegistry.findById(modId)
+        if (mod == null) {
+            _editFeedbackMessage.value = "Unknown modification: $modId"
+            return
+        }
+        applyEngineModification(mod, input)
+    }
+
     fun undoAllEdits() {
         viewModelScope.launch {
             _isEditInProgress.value = true
@@ -481,6 +560,7 @@ class ApkEditorViewModel(
                         }
                         refreshDecodedTree()
                         refreshStringEntries()
+                        refreshModApplicability()
                         _editFeedbackMessage.value = "Reverted all edits from backup."
                     } else {
                         _editFeedbackMessage.value = "No backup snapshot available to undo."
@@ -510,6 +590,7 @@ class ApkEditorViewModel(
                     _canUndo.value = backupManager.hasBackup()
                     refreshDecodedTree()
                     refreshStringEntries()
+                    refreshModApplicability()
                     _editFeedbackMessage.value = summary
                 },
                 onFailure = { error ->
@@ -541,6 +622,14 @@ class ApkEditorViewModel(
     private fun refreshStringEntries() {
         viewModelScope.launch {
             _stringEntries.value = editStringUseCase.readStrings()
+        }
+    }
+
+    private fun refreshModApplicability() {
+        viewModelScope.launch {
+            _availableMods.value = runModificationUseCase.inspectMods()
+            _declaredPermissions.value = runModificationUseCase.readDeclaredPermissions()
+            _isDebuggableEnabled.value = runModificationUseCase.isDebuggableEnabled()
         }
     }
 
@@ -600,25 +689,92 @@ class ApkEditorViewModel(
         _quickEditConfig.value = config
     }
 
+    fun selectAiProvider(provider: AiProvider) {
+        _selectedAiProvider.value = provider
+        _selectedCodingModel.value = CodingModelCatalog.defaultOptionFor(provider)
+    }
+
+    fun selectCodingModel(option: CodingModelOption) {
+        _selectedCodingModel.value = option
+    }
+
+    fun isAiProviderConfigured(provider: AiProvider): Boolean {
+        return aiRepository.isProviderConfigured(provider)
+    }
+
+    fun importLocalModel(uri: Uri) {
+        viewModelScope.launch {
+            _isImportingModel.value = true
+            addLog("Importing local MediaPipe LLM model…", LogLevel.INFO)
+            aiRepository.importLocalModel(uri).fold(
+                onSuccess = { info ->
+                    _localModelInfo.value = info
+                    _selectedAiProvider.value = AiProvider.LOCAL_MEDIAPIPE
+                    _editFeedbackMessage.value = "Loaded local model: ${info.fileName}"
+                },
+                onFailure = { error ->
+                    val msg = error.localizedMessage ?: "Failed to import local model."
+                    addLog(msg, LogLevel.ERROR, error.stackTraceToString())
+                    _editFeedbackMessage.value = msg
+                }
+            )
+            _isImportingModel.value = false
+        }
+    }
+
     fun askAi(prompt: String) {
         if (prompt.isBlank()) return
+        val provider = _selectedAiProvider.value
+        val modelOption = _selectedCodingModel.value
+        val apkContext = buildString {
+            _apkInfo.value?.let { info ->
+                appendLine("App Name: ${info.appName}")
+                appendLine("Package: ${info.packageName}")
+                appendLine("Version: ${info.versionName} (${info.versionCode})")
+                appendLine("Modified: ${_isModified.value}")
+            }
+            val dec = _decompileState.value
+            if (dec is DecompileUiState.Completed) {
+                appendLine("Decompiled entries: ${dec.fileTree.size}")
+            }
+            _previewFileTitle.value?.let { title ->
+                appendLine("Last previewed file: $title")
+            }
+        }.trim()
+
         viewModelScope.launch {
             _isAiLoading.value = true
-            addLog("AI Query: $prompt", LogLevel.INFO)
-            val answer = try {
-                val generativeModel = Firebase.ai.generativeModel("gemini-2.5-flash")
-                val response = generativeModel.generateContent(
-                    "You are an expert Android reversing and APK modification assistant. " +
-                        "Help the user with their question or task regarding APK editing, AndroidManifest, smali, or resource patching: $prompt"
-                )
-                response.text ?: "No response from AI."
-            } catch (e: Exception) {
-                "AI Assistant error: ${e.localizedMessage}"
-            }
-            _aiResponse.value = answer
+            addLog(
+                "AI Query [${provider.displayName} • ${modelOption.displayName}]: $prompt",
+                LogLevel.INFO
+            )
+            val result = aiRepository.ask(
+                provider = provider,
+                userPrompt = prompt,
+                apkContext = apkContext,
+                modelId = modelOption.id
+            )
+            result.fold(
+                onSuccess = { answer ->
+                    _aiResponse.value = answer
+                    addLog(
+                        "AI Response received [${provider.displayName} • ${modelOption.displayName}].",
+                        LogLevel.SUCCESS
+                    )
+                },
+                onFailure = { error ->
+                    val msg = error.localizedMessage ?: "AI request failed."
+                    _aiResponse.value = "AI Assistant error (${provider.displayName}): $msg"
+                    addLog("AI Error [${provider.displayName}]: $msg", LogLevel.ERROR, error.stackTraceToString())
+                }
+            )
             _isAiLoading.value = false
-            addLog("AI Response received.", LogLevel.SUCCESS)
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        aiRepository.close()
     }
 
     fun addLog(message: String, level: LogLevel = LogLevel.INFO, detail: String? = null) {

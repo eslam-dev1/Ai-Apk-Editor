@@ -78,17 +78,28 @@ app/src/main/java/com/example/
 ## How to Build
 
 1. **Requirements**
-   - Android Studio (Ladybug or newer) / JDK 11+
+   - Android Studio (Ladybug or newer) / JDK 21 (JDK 17+ supported)
    - Android SDK `compileSdk = 36`, `minSdk = 26`, `targetSdk = 36`
 2. **Dependencies**
    - `io.github.reandroid:ARSCLib:1.4.0` (APKEditor-ng engine via Maven Central)
    - `com.android.tools.build:apksig:8.2.0`
    - `org.bouncycastle:bcpkix-jdk18on:1.78.1`
    - `androidx.work:work-runtime-ktx`, `androidx.security:security-crypto`, `androidx.core:core-splashscreen`
-3. **Build via Gradle**
+3. **Build Locally After Cloning from GitHub**
    ```bash
-   ./gradlew :app:assembleDebug
+   # Decode the repository's debug keystore (ignored by git, provided as base64)
+   base64 -d debug.keystore.base64 > debug.keystore
+
+   # Run unit tests & build Debug APK
+   ./gradlew :app:testDebugUnitTest :app:assembleDebug
    ```
+4. **GitHub Actions CI/CD**
+   - Included workflow: `.github/workflows/android-ci.yml`
+   - Automatically decodes `debug.keystore`, runs `./gradlew :app:testDebugUnitTest`, builds `:app:assembleDebug`, and uploads `ai-apk-editor-debug-apk` as a workflow artifact on every push/PR to `main`/`master` or manual `workflow_dispatch`.
+   - For signed **Release APK** builds via tags (`v*`) or `workflow_dispatch`, add these GitHub Repository Secrets:
+     - `KEYSTORE_BASE64`: Base64-encoded `.jks` keystore (`base64 -w0 my-upload-key.jks`) containing key alias `upload`
+     - `STORE_PASSWORD`: Keystore password
+     - `KEY_PASSWORD`: Key password
    *(Optional: If testing the AI Assistant tab, configure your Gemini configuration / `.env` as needed.)*
 
 ---
